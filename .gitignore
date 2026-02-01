@@ -1,0 +1,35 @@
+# Rust / Cargo
+/target/
+**/*.rs.bk
+# Cargo.lock kept for reproducible builds (binaries)
+
+# Data and runtime
+/data/
+/tmp/
+*.db
+*.log
+*.wal
+*.sst
+
+# IDE and OS
+.idea/
+.vscode/
+*.swp
+*.swo
+.DS_Store
+Thumbs.db
+
+# Environment
+.env
+.env.local
+*.pcap
+
+# Build artifacts
+dist/
+*.so
+*.dylib
+*.dll
+
+# Coverage and docs (local)
+coverage/
+doc/

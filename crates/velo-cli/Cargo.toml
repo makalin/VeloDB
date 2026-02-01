@@ -1,0 +1,17 @@
+[package]
+name = "velo-cli"
+version = "0.1.0"
+edition = "2021"
+description = "VeloDB CLI client"
+license = "Apache-2.0"
+
+[[bin]]
+name = "velo-cli"
+path = "src/main.rs"
+
+[dependencies]
+velo-core = { path = "../velo-core" }
+tokio = { version = "1", features = ["full"] }
+clap = { version = "4", features = ["derive"] }
+anyhow = "1"
+base64 = "0.22"

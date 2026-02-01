@@ -2,114 +2,135 @@
 
 ![Build Status](https://img.shields.io/badge/build-passing-brightgreen) ![Language](https://img.shields.io/badge/language-Rust-orange) ![License](https://img.shields.io/badge/license-Apache_2.0-blue) ![Performance](https://img.shields.io/badge/latency-%3C1ms-purple)
 
-> **The Zero-Latency Relational Engine.** > Built for the NVMe era. Engineered for the Edge.
+> **The Zero-Latency Relational Engine.** Built for the NVMe era. Engineered for the Edge.
 
 ---
 
 ## ⚡ What is Velo?
 
-Velo is a modern, distributed SQL database written in **Rust**. It is designed to replace heavy legacy systems like PostgreSQL and MySQL in high-performance environments.
+Velo is a modern SQL database written in **Rust**. It is designed for high-performance environments with **Magma**, a custom LSM-style storage engine (WAL + MemTable + SSTable).
 
-Unlike traditional databases designed for spinning hard drives, Velo assumes you are running on **NVMe SSDs** and multi-core CPUs. It strips away the bloat of buffer management and locking contention to deliver **millions of transactions per second** on a single node.
+Unlike traditional databases built for spinning disks, Velo assumes **NVMe SSDs** and multi-core CPUs. It strips away buffer-management bloat to deliver low-latency reads and writes on a single node.
 
 ## 🚀 Key Features
 
-* **Zero-Copy Architecture**: Uses [Apache Arrow](https://arrow.apache.org/) as the in-memory format. Data moves from disk to network to client without deserialization overhead.
-* **Async-First I/O**: Built on `io_uring` for true asynchronous disk access, saturating modern NVMe bandwidth.
-* **Dual-Engine (HTAP)**: 
-    * *Hot Store*: A Log-Structured Merge (LSM) tree for instant writes.
-    * *Cold Store*: A columnar Parquet-backed layout for lightning-fast analytical queries.
-* **Wasm Procedures**: Write your logic in Rust, TS, or Python; run it inside the DB sandbox via WebAssembly.
-* **AI-Ready**: Native vector search and embedding storage. `SELECT * FROM docs WHERE embedding <-> [0.1, 0.4...] LIMIT 5`.
+* **Magma Storage Engine**: WAL (write-ahead log), in-memory MemTable, and Zstd-compressed SSTables for durable, fast storage.
+* **SQL Support**: CREATE TABLE, INSERT, SELECT (with WHERE, ORDER BY, LIMIT), UPDATE, DELETE.
+* **Direct-Path (FastRead)**: Bypass SQL parsing for hot lookups — read a row by table and key over the wire.
+* **Catalog Persistence**: Table schemas saved to disk; tables survive server restarts.
+* **CLI + Status Tool**: Interactive REPL with `\dt`, `\d`, `\q`; `velo-status` for health and table list.
 
 ## 🛠 Architecture
 
-### The "Direct-Path" Protocol
-Velo eliminates the "SQL Parse -> Plan -> Execute" overhead for hot queries. 
-Clients can compile queries into a binary plan client-side (using the Velo SDK) and submit the raw execution plan to the engine, saving massive CPU cycles.
+### Wire Protocol
+
+Length-prefixed JSON over TCP: **Query** (SQL string), **FastRead** (table + key), **ListTables**, **DescribeTable**, **Ping**.
 
 ```rust
-// Velo Rust SDK Example
-let client = Velo::connect("velo://localhost:9000").await?;
-
-// "Direct Mode" bypasses SQL parsing engine entirely
-let result = client.fast_read("users", "id", 105).await?;
-
+// FastRead bypasses SQL parsing
+let result = client.fast_read("users", "id", "105").await?;
 ```
 
-### Storage Engine: `Magma`
+### Storage Engine: Magma
 
-Velo uses a custom storage engine called **Magma**.
+1. **WAL**: Append-only log; records replayed on startup.
+2. **MemTable**: In-memory BTreeMap; mutable before flush.
+3. **SSTable**: Sorted, Zstd-compressed blocks on disk; merged with MemTable on read.
 
-1. **WAL (Write Ahead Log)**: Written to disk via Direct I/O.
-2. **MemTable**: Lock-free skip list in RAM.
-3. **SSTable**: Once flushed, data is compressed using Zstd and blocked for CPU cache locality.
+### Project Layout
+
+| Crate        | Description                    |
+|-------------|--------------------------------|
+| `velo-core` | Engine, Magma, catalog, protocol, server lib |
+| `velo-server` | Database server binary        |
+| `velo-cli`  | CLI client (REPL + one-shot SQL) |
+| `velo-status` | Server liveness + table list  |
 
 ## 📦 Installation
 
-**Using Cargo (Rust):**
+**From source (Cargo workspace):**
 
 ```bash
-cargo install velodb
-
+git clone https://github.com/your-org/VeloDB.git
+cd VeloDB
+cargo build --release
 ```
 
-**Using Docker:**
+Binaries: `target/release/velo-server`, `target/release/velo-cli`, `target/release/velo-status`.
+
+**Install individual tools:**
 
 ```bash
-docker run -p 9000:9000 -v velo_data:/var/lib/velo velodb/core:latest
-
+cargo install --path crates/velo-server
+cargo install --path crates/velo-cli
+cargo install --path crates/velo-status
 ```
 
 ## 💻 Quick Start
 
-Start the server:
+**1. Start the server:**
 
 ```bash
-velo-server --mode=standalone --data=/tmp/velo
-
+velo-server --data=/tmp/velo --bind=0.0.0.0:9000
 ```
 
-Connect via the CLI:
+**2. Connect with the CLI (interactive REPL):**
 
 ```bash
-velo-cli connect localhost
-
+velo-cli localhost --port 9000
 ```
 
-Run a query (Standard SQL + Vector extensions):
+At the `velo>` prompt:
 
-```sql
-CREATE TABLE items (
-    id UUID PRIMARY KEY,
-    name TEXT,
-    features VECTOR(128)
-);
+* `\dt` — list tables  
+* `\d <table>` — describe table columns  
+* `\q` — quit  
+* `\?` — help  
 
--- Insert with auto-generated embeddings (optional plugin)
-INSERT INTO items (name, features) VALUES ('Gaming Mouse', embed('Gaming Mouse'));
+**3. Run SQL (one-shot):**
 
--- Hybrid Query
-SELECT name, price 
-FROM items 
-WHERE price < 100 
-ORDER BY features <-> embed('Ergonomic') 
-LIMIT 5;
-
+```bash
+velo-cli localhost -q "CREATE TABLE items (id INT PRIMARY KEY, name TEXT)"
+velo-cli localhost -q "INSERT INTO items VALUES (1, 'Gaming Mouse')"
+velo-cli localhost -q "SELECT * FROM items WHERE id = 1"
+velo-cli localhost -q "UPDATE items SET name = 'Pro Mouse' WHERE id = 1"
+velo-cli localhost -q "DELETE FROM items WHERE id = 1"
 ```
+
+**4. Check server status:**
+
+```bash
+velo-status localhost --port 9000
+velo-status localhost -t   # include table list
+```
+
+## 📋 Supported SQL
+
+| Statement   | Notes                                      |
+|------------|--------------------------------------------|
+| CREATE TABLE | Columns + optional PRIMARY KEY            |
+| INSERT     | VALUES only                                |
+| SELECT     | FROM one table; WHERE (col = value); ORDER BY; LIMIT |
+| UPDATE     | SET col = value; WHERE (col = value)       |
+| DELETE     | FROM table; optional WHERE (col = value)   |
+
+Catalog is stored in `data_dir/catalog.json` and loaded on startup.
 
 ## 🔮 Roadmap
 
 * [x] Core Storage Engine (Magma)
-* [x] SQL Parser (Postgres-compatible wire protocol)
-* [ ] Distributed Raft Consensus
-* [ ] Geo-Replication
-* [ ] S3 Tiering (Offload old data to object storage automatically)
+* [x] SQL (CREATE, INSERT, SELECT, UPDATE, DELETE)
+* [x] Catalog persistence
+* [x] CLI REPL and velo-status
+* [x] FastRead (direct key read)
+* [ ] Postgres wire protocol
+* [ ] Distributed Raft consensus
+* [ ] Geo-replication
+* [ ] S3 tiering
 
 ## 🤝 Contributing
 
-We love open source! Velo is written in 100% safe Rust.
-Check out `CONTRIBUTING.md` to get started with the codebase.
+Velo is written in 100% safe Rust. See `CONTRIBUTING.md` for setup and guidelines.
 
 ## 📜 License
 
